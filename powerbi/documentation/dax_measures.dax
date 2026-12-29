@@ -1,0 +1,100 @@
+-- ============================================================
+-- RetailIQ Power BI DAX Measures
+-- Connect Power BI Desktop to PostgreSQL star-schema views:
+--   vw_pbi_production_sales_daily  (Production locked!)
+--   vw_pbi_product_performance
+--   vw_pbi_inventory_snapshot
+--   vw_pbi_customer_metrics
+-- ============================================================
+
+-- Sales & Revenue KPIs
+Total Gross Sales = SUM(fact_sales[gross_amount])
+
+Total Discounts = SUM(fact_sales[discount_amount])
+
+Total Net Revenue = SUM(fact_sales[net_amount])
+
+Total Tax = SUM(fact_sales[tax_amount])
+
+Units Sold = SUM(fact_sales[quantity])
+
+Order Count = DISTINCTCOUNT(fact_sales[order_id])
+
+Average Order Value =
+DIVIDE([Total Net Revenue], [Order Count], 0)
+
+-- Returns KPIs
+Total Refund Value = SUM(fact_returns[refund_amount])
+
+Returned Units = SUM(fact_returns[quantity_returned])
+
+Return Rate % =
+DIVIDE([Total Refund Value], [Total Gross Sales], 0)
+
+-- Cost-Aware Profitability (NEVER calculate profit from revenue alone)
+Cost Covered Revenue =
+CALCULATE(
+    SUM(fact_sales[net_amount]),
+    NOT ISBLANK(fact_sales[line_cost])
+)
+
+Known COGS =
+SUM(fact_sales[line_cost])
+
+Gross Profit (Cost-Backed) =
+IF(
+    [Cost Covered Revenue] > 0,
+    [Cost Covered Revenue] - [Known COGS],
+    BLANK()
+)
+
+Gross Margin % =
+DIVIDE([Gross Profit (Cost-Backed)], [Cost Covered Revenue], BLANK())
+
+Cost Coverage % =
+DIVIDE([Cost Covered Revenue], [Total Net Revenue], 0)
+
+-- Time Intelligence (requires dim_date marked as Date Table)
+Net Revenue LY =
+CALCULATE([Total Net Revenue], SAMEPERIODLASTYEAR(dim_date[full_date]))
+
+Net Revenue MoM % =
+VAR PrevMonth = CALCULATE([Total Net Revenue], DATEADD(dim_date[full_date], -1, MONTH))
+RETURN DIVIDE([Total Net Revenue] - PrevMonth, PrevMonth, BLANK())
+
+Net Revenue 7D Rolling Avg =
+AVERAGEX(
+    DATESINPERIOD(dim_date[full_date], MAX(dim_date[full_date]), -7, DAY),
+    [Total Net Revenue]
+)
+
+-- Inventory KPIs
+Current On-Hand Units = SUM(vw_pbi_inventory_snapshot[on_hand_qty])
+
+Current Available Units = SUM(vw_pbi_inventory_snapshot[available_qty])
+
+Inventory Value (Cost) =
+SUM(vw_pbi_inventory_snapshot[inventory_value_at_cost])
+
+Inventory Value (Retail) =
+SUM(vw_pbi_inventory_snapshot[inventory_value_at_retail])
+
+Low Stock SKU Count =
+CALCULATE(
+    DISTINCTCOUNT(vw_pbi_inventory_snapshot[product_key]),
+    vw_pbi_inventory_snapshot[stock_status] IN {"low_stock", "out_of_stock"}
+)
+
+-- Customer KPIs
+Active Customers = DISTINCTCOUNT(fact_sales[customer_key])
+
+Repeat Customers =
+COUNTROWS(
+    FILTER(
+        SUMMARIZE(fact_sales, fact_sales[customer_key], "Orders", DISTINCTCOUNT(fact_sales[order_id])),
+        [Orders] >= 2
+    )
+)
+
+Repeat Purchase Rate % =
+DIVIDE([Repeat Customers], [Active Customers], 0)
